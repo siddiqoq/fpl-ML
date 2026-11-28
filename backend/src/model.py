@@ -2,6 +2,7 @@ import os.path
 
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
+from lightgbm import LGBMRegressor
 from sklearn.metrics import mean_absolute_error
 from path import PROCESSED_DATA_DIR, MODELS_DIR
 from features import FEATURES
@@ -28,7 +29,9 @@ train_idx = df["gameweek"] <= cutoff
 X_train, X_test = X[train_idx], X[~train_idx]
 y_train, y_test = y[train_idx], y[~train_idx]
 
-model = RandomForestRegressor(n_estimators=100, min_samples_leaf=20, random_state=42)
+model = LGBMRegressor(n_estimators=500, learning_rate=0.03, num_leaves=31, min_child_samples=50,
+                             subsample=0.8, subsample_freq=1, colsample_bytree=0.8, random_state=42,
+                             deterministic=True, force_row_wise=True, verbose=-1)
 model.fit(X_train, y_train)
 
 y_pred = model.predict(X_test)

@@ -3,9 +3,10 @@ import os.path
 
 import numpy as np
 import pandas as pd
+from lightgbm import LGBMRegressor
 from sklearn.ensemble import RandomForestRegressor
 
-from features import FEATURES, add_training_features
+from features import FEATURES, XG_FEATURES, add_training_features
 from path import PROCESSED_DATA_DIR
 from seasons import role
 
@@ -16,9 +17,9 @@ from seasons import role
 #   python src/replay.py 2021/22 2022/23  -> just those (earlier seasons are still used as history)
 
 ID_COLUMNS = ["season", "player_id", "code", "gameweek", "element_type"]
-# All a model sees when predicting GW t: who the row is, features built from earlier GWs, and FPL's
-# own pre-deadline xP. GW t's outcomes (points, minutes, goals, ...) are never passed in.
-PREDICT_COLUMNS = ID_COLUMNS + FEATURES + ["xp"]
+# All a model sees when predicting GW t: who the row is, features built from earlier GWs (XG_FEATURES
+# only for the xG ablation), and FPL's own pre-deadline xP. GW t's outcomes are never passed in.
+PREDICT_COLUMNS = ID_COLUMNS + FEATURES + XG_FEATURES + ["xp"]
 
 DATASET_PATH = os.path.join(PROCESSED_DATA_DIR, "ml_dataset.csv")
 PREDICTIONS_PATH = os.path.join(PROCESSED_DATA_DIR, "replay_predictions.csv")
@@ -64,21 +65,46 @@ class FplXP(Model):
         return rows["xp"].to_numpy(dtype=float)
 
 
-class StaticRF(Model):
+class StaticModel(Model):
     # trained once on all earlier seasons when the season starts, never retrained during it:
-    # the "never retrained" reference that retraining strategies are compared against
-    name = "static_rf"
+    # the "never retrained" reference that retraining strategies are compared against.
+    # features/name can be overridden, e.g. for the xG ablation
+    def __init__(self, features=FEATURES, name=None):
+        self.features = features
+        self.name = name or self.name
+
+    def make(self):
+        raise NotImplementedError
 
     def start(self, history):
         self.model = None
         if not history.empty:
-            self.model = RandomForestRegressor(n_estimators=100, min_samples_leaf=20, n_jobs=-1, random_state=42)
-            self.model.fit(history[FEATURES], history["total_points"])
+            self.model = self.make()
+            self.model.fit(history[self.features], history["total_points"])
 
     def predict(self, rows):
         if self.model is None:  # first season: nothing to train on
             return np.full(len(rows), np.nan)
-        return self.model.predict(rows[FEATURES])
+        return self.model.predict(rows[self.features])
+
+
+class StaticRF(StaticModel):
+    name = "static_rf"
+
+    def make(self):
+        return RandomForestRegressor(n_estimators=100, min_samples_leaf=20, n_jobs=-1, random_state=42)
+
+
+class StaticLGBM(StaticModel):
+    # gradient boosting (objective 1.3). Hyperparameters are common defaults fixed before any results;
+    # if they are ever tuned, it must be on TUNING seasons only (seasons.py).
+    # deterministic + force_row_wise make runs bit-for-bit reproducible with a fixed seed.
+    name = "static_lgbm"
+
+    def make(self):
+        return LGBMRegressor(n_estimators=500, learning_rate=0.03, num_leaves=31, min_child_samples=50,
+                             subsample=0.8, subsample_freq=1, colsample_bytree=0.8, random_state=42,
+                             deterministic=True, force_row_wise=True, verbose=-1)
 
 
 def replay_season(df, season, models):
@@ -122,7 +148,7 @@ if __name__ == "__main__":
 
     df = add_training_features(pd.read_csv(DATASET_PATH, low_memory=False))
     seasons = args.seasons or sorted(df["season"].unique())
-    models = [LastGW(), Rolling3(), FplXP(), StaticRF()]
+    models = [LastGW(), Rolling3(), FplXP(), StaticRF(), StaticLGBM()]
     names = [m.name for m in models]
 
     preds = []

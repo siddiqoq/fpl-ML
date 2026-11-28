@@ -8,9 +8,10 @@ import pytest
 # scripts in src/ import each other by module name (from features import ...)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from features import LAST_3_STATS, LAST_GW_STATS, SEASON_STATS  # noqa: E402
+from features import LAST_3_STATS, LAST_GW_STATS, SEASON_STATS, XG_LAST_3_STATS  # noqa: E402
 
-OTHER_STATS = sorted(set(LAST_GW_STATS + LAST_3_STATS + SEASON_STATS) - {"total_points", "minutes"})
+ALL_STATS = list(dict.fromkeys(LAST_GW_STATS + LAST_3_STATS + XG_LAST_3_STATS + SEASON_STATS))
+OTHER_STATS = sorted(set(ALL_STATS) - {"total_points", "minutes"})
 
 
 @pytest.fixture
