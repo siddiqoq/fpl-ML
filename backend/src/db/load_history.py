@@ -16,6 +16,9 @@ from ingest import (FIXTURE_COLUMNS, FIXTURE_STAT_COLUMNS, GAMEWEEK_COLUMNS, PLA
 
 BASE_URL = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
 CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "vaastav"
+# stats that are never 0 for every player in a played GW, so an all-zero GW means vaastav didn't record it
+ZERO_MEANS_MISSING = ["xp", "starts", "expected_goals", "expected_assists", "expected_goal_involvements",
+                      "expected_goals_conceded"]
 DEFAULT_SEASONS = [f"{y}-{(y + 1) % 100:02d}" for y in range(2016, 2026)]
 
 
@@ -93,14 +96,17 @@ def load_season(conn, folder):
         print(f"  Dropped {stale.sum()} stale rows for postponed fixtures")
     stats = report_duplicates(stats[~stale], ["player_id", "fixture_id"], "player-fixture")
 
-    # vaastav stores xP as 0 for every player in gameweeks it didn't capture: that's missing, not 0
-    xp_missing_gws = []
-    if "xp" in stats.columns:
-        all_zero = stats.groupby("gameweek")["xp"].transform(lambda s: s.fillna(0).eq(0).all())
-        xp_missing_gws = sorted(int(g) for g in stats.loc[all_zero, "gameweek"].unique())
-        stats.loc[all_zero, "xp"] = None
-        if xp_missing_gws:
-            print(f"  xP missing (all zero) in GWs {xp_missing_gws}, stored as NULL")
+    # vaastav stores 0 for every player in gameweeks it didn't capture: that's missing, not 0.
+    # xP: none in 27 of 38 GWs of 2025/26. xG family and starts: FPL only added them during 2022/23,
+    # so GW1-15 of that season are all zero.
+    missing_gws = {}
+    for col in [c for c in ZERO_MEANS_MISSING if c in stats.columns]:
+        all_zero = stats.groupby("gameweek")[col].transform(lambda s: s.fillna(0).eq(0).all())
+        gws_missing = sorted(int(g) for g in stats.loc[all_zero, "gameweek"].unique())
+        stats.loc[all_zero, col] = None
+        if gws_missing:
+            missing_gws[col] = gws_missing
+            print(f"  {col} missing (all zero) in GWs {gws_missing}, stored as NULL")
 
     cur = conn.cursor()
     with ingest_run(conn, "vaastav", season) as run:
@@ -116,8 +122,7 @@ def load_season(conn, folder):
         notes = []
         if missing:
             notes.append(f"not recorded this season (stored as NULL): {', '.join(missing)}")
-        if xp_missing_gws:
-            notes.append(f"xp missing in GWs {xp_missing_gws}")
+        notes += [f"{col} missing in GWs {gws_missing}" for col, gws_missing in missing_gws.items()]
         run["message"] = "; ".join(notes) or None
 
     print(f"  {len(teams)} teams, {len(players)} players, {len(fixtures)} fixtures, "

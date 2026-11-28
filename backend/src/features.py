@@ -23,6 +23,10 @@ LAST_GW_STATS = ["total_points", "minutes", "now_cost", "selected", "transfers_b
 LAST_3_STATS = ["total_points", "minutes", "goals_scored", "assists", "clean_sheets", "goals_conceded",
                 "saves", "bonus", "bps", "influence", "creativity", "threat"]
 SEASON_STATS = ["total_points", "minutes"]  # per-GW average over the season so far
+# xG ablation only (3-GW averages). expected_goal_involvements is left out: it's xG + xA.
+# NaN before 2022/23 and in 2022/23 GW1-15 (not recorded), so these rows are dropped by the ablation;
+# never part of FEATURES or the main experiments.
+XG_LAST_3_STATS = ["starts", "expected_goals", "expected_assists", "expected_goals_conceded"]
 
 
 def _name(stat):
@@ -32,6 +36,7 @@ def _name(stat):
 # Single source of truth for model inputs, shared by training, prediction and the API
 FEATURES = ([f"{_name(s)}_last_gw" for s in LAST_GW_STATS] + [f"{_name(s)}_last_3_gws" for s in LAST_3_STATS]
             + [f"{_name(s)}_per_gw_season" for s in SEASON_STATS])
+XG_FEATURES = [f"{s}_last_3_gws" for s in XG_LAST_3_STATS]
 
 
 def _build_features(df, shift):
@@ -39,15 +44,16 @@ def _build_features(df, shift):
     # shift=0: they include the row's own GW (the latest row, used to predict the next GW).
     df = df.sort_values(["season", "player_id", "gameweek"]).copy()
     keys = [df["season"], df["player_id"]]
-    stats = list(dict.fromkeys(LAST_GW_STATS + LAST_3_STATS + SEASON_STATS))
+    rolling_3 = LAST_3_STATS + XG_LAST_3_STATS
+    stats = list(dict.fromkeys(LAST_GW_STATS + rolling_3 + SEASON_STATS))
     past = df[stats].groupby(keys).shift(shift) if shift else df[stats]
     by_player = past.groupby(keys)
 
-    last_3 = by_player[LAST_3_STATS].rolling(3).mean().reset_index(level=[0, 1], drop=True)
+    last_3 = by_player[rolling_3].rolling(3).mean().reset_index(level=[0, 1], drop=True)
     season = by_player[SEASON_STATS].expanding().mean().reset_index(level=[0, 1], drop=True)
     for s in LAST_GW_STATS:
         df[f"{_name(s)}_last_gw"] = past[s]
-    for s in LAST_3_STATS:
+    for s in rolling_3:
         df[f"{_name(s)}_last_3_gws"] = last_3[s]
     for s in SEASON_STATS:
         df[f"{_name(s)}_per_gw_season"] = season[s]

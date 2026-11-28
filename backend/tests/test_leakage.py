@@ -1,7 +1,8 @@
 import pandas as pd
 
-from features import FEATURES, LAST_3_STATS, LAST_GW_STATS, SEASON_STATS, add_training_features, next_gw_features
-from replay import PREDICT_COLUMNS, LastGW, Model, Rolling3, StaticRF, replay_season
+from conftest import ALL_STATS
+from features import FEATURES, XG_FEATURES, add_training_features, next_gw_features
+from replay import PREDICT_COLUMNS, LastGW, Model, Rolling3, StaticLGBM, StaticRF, replay_season
 from seasons import EVENTS, TEST, TUNING, XG_TEST, XG_TUNING, role
 
 
@@ -9,8 +10,7 @@ def change_points_from(raw, season, gw):
     # the same data with every stat from (season, gw) onwards changed
     changed = raw.copy()
     future = (changed["season"] == season) & (changed["gameweek"] >= gw)
-    stats = list(dict.fromkeys(LAST_GW_STATS + LAST_3_STATS + SEASON_STATS))
-    changed.loc[future, stats] += 50
+    changed.loc[future, ALL_STATS] += 50
     return changed
 
 
@@ -20,7 +20,7 @@ def test_features_only_use_earlier_gameweeks(raw):
     key = ["season", "player_id", "gameweek"]
     merged = before.merge(after, on=key, suffixes=("", "_changed"))
     up_to_gw6 = ~((merged["season"] == "2022/23") & (merged["gameweek"] > 6))
-    for f in FEATURES:
+    for f in FEATURES + XG_FEATURES:
         assert (merged.loc[up_to_gw6, f] == merged.loc[up_to_gw6, f"{f}_changed"]).all()
 
 
@@ -32,10 +32,11 @@ def test_features_restart_each_season(raw):
 
 def test_replay_predictions_dont_change_when_the_future_does(raw):
     season, gw = "2022/23", 6
-    models = lambda: [LastGW(), Rolling3(), StaticRF()]
+    models = lambda: [LastGW(), Rolling3(), StaticRF(), StaticLGBM(),
+                      StaticLGBM(FEATURES + XG_FEATURES, name="lgbm_xg")]
     before = replay_season(add_training_features(raw), season, models())
     after = replay_season(add_training_features(change_points_from(raw, season, gw)), season, models())
-    cols = ["last_gw", "rolling_3", "static_rf"]
+    cols = [m.name for m in models()]
     pd.testing.assert_frame_equal(before.loc[before["gameweek"] <= gw, cols],
                                   after.loc[after["gameweek"] <= gw, cols])
 
@@ -83,6 +84,7 @@ def test_features_match_a_plain_per_player_loop(raw):
             assert got["points_last_gw"] == past["total_points"].iloc[-1]
             assert got["minutes_last_3_gws"] == past["minutes"].iloc[-3:].mean()
             assert got["bps_last_3_gws"] == past["bps"].iloc[-3:].mean()
+            assert got["expected_goals_last_3_gws"] == past["expected_goals"].iloc[-3:].mean()
             assert abs(got["points_per_gw_season"] - past["total_points"].mean()) < 1e-9
         if season == "2022/23":  # latest season: next-GW features include the last GW
             assert latest.loc[player_id, "points_last_gw"] == g["total_points"].iloc[-1]
