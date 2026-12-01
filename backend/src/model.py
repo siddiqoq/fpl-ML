@@ -1,46 +1,36 @@
 import os.path
 
-import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from lightgbm import LGBMRegressor
-from sklearn.metrics import mean_absolute_error
-from path import PROCESSED_DATA_DIR, MODELS_DIR
-from features import FEATURES
 import joblib
+import pandas as pd
 
-INPUT_PATH = os.path.join(PROCESSED_DATA_DIR, 'ml_features_dataset.csv')
-MODEL_PATH = os.path.join(MODELS_DIR, 'rf_model.pkl')
-df = pd.read_csv(INPUT_PATH, low_memory=False)
+from features import add_training_features
+from path import MODELS_DIR
+from replay import DATASET_PATH, StaticLGBM
 
-# only use the current season so gameweek numbers are comparable
-df = df[df["season"] == df["season"].max()]
+# The served model is the replay's static_lgbm for the current season, built by the same code:
+# trained once on every earlier season and not refit during the season. So the dashboard serves
+# exactly the model the walk-forward replay evaluates (its current-season rows in replay_predictions.csv).
+# Retraining during the season comes later from the chosen RQ2 strategy, as a recommendation.
+# Features are built in memory exactly as replay.py builds them: reading them back from a CSV
+# changes floats by ~1e-14, enough to move LightGBM's splits.
 
-X = df[FEATURES]
-y = df["total_points"]
+MODEL_PATH = os.path.join(MODELS_DIR, 'lgbm_model.pkl')
 
-lastGW = df["gameweek"].max()
-# hold out the last 2 GWs, or just 1 early in the season when only a few GWs have features
-n_gws = df["gameweek"].nunique()
-if n_gws < 2:
-    raise SystemExit(f"Need at least 2 gameweeks with features to train, have {n_gws}")
-cutoff = lastGW - min(2, n_gws - 1)
 
-train_idx = df["gameweek"] <= cutoff
-X_train, X_test = X[train_idx], X[~train_idx]
-y_train, y_test = y[train_idx], y[~train_idx]
+def train_served_model(df):
+    # df: every season with training features; returns the fitted static_lgbm for the latest season
+    season = df["season"].max()
+    history = df[df["season"] < season]
+    if history.empty:
+        raise SystemExit("Need at least one earlier season to train on")
+    model = StaticLGBM()
+    model.start(history)
+    return model, history
 
-model = LGBMRegressor(n_estimators=500, learning_rate=0.03, num_leaves=31, min_child_samples=50,
-                             subsample=0.8, subsample_freq=1, colsample_bytree=0.8, random_state=42,
-                             deterministic=True, force_row_wise=True, verbose=-1)
-model.fit(X_train, y_train)
 
-y_pred = model.predict(X_test)
-mae = mean_absolute_error(y_test, y_pred)
-baseline_mae = mean_absolute_error(y_test, X_test["points_last_3_gws"])
-print("MAE on test set:", mae)
-print("Baseline MAE (avg of last 3 GWs):", baseline_mae)
-
-# refit on every gameweek so the saved model has seen the most recent form
-model.fit(X, y)
-joblib.dump(model, MODEL_PATH)
-print("Model saved")
+if __name__ == "__main__":
+    df = add_training_features(pd.read_csv(DATASET_PATH, low_memory=False))
+    model, history = train_served_model(df)
+    joblib.dump(model.model, MODEL_PATH)
+    print(f"Trained {model.name} for {df['season'].max()} on {len(history)} rows from "
+          f"{history['season'].min()} to {history['season'].max()}; saved {MODEL_PATH}")

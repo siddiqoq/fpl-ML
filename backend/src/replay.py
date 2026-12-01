@@ -167,6 +167,6 @@ if __name__ == "__main__":
     long = long.dropna(subset=["pred"]).assign(abs_resid=lambda d: (d["total_points"] - d["pred"]).abs())
     summary = long.groupby(["season", "model"])["abs_resid"].agg(["mean", "size"]).unstack("model")
     print("\nMAE per season")
-    print(summary["mean"][names].round(3).to_string())
+    print(summary["mean"].reindex(columns=names).round(3).to_string())
     print("\nRows scored")
-    print(summary["size"][names].fillna(0).astype(int).to_string())
+    print(summary["size"].reindex(columns=names).fillna(0).astype(int).to_string())

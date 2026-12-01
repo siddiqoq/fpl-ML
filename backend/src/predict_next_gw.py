@@ -5,7 +5,7 @@ import pandas as pd
 from path import MODELS_DIR, PROCESSED_DATA_DIR
 from features import FEATURES, next_gw_features
 
-MODEL_PATH = os.path.join(MODELS_DIR, 'rf_model.pkl')
+MODEL_PATH = os.path.join(MODELS_DIR, 'lgbm_model.pkl')
 DATASET_PATH = os.path.join(PROCESSED_DATA_DIR, "ml_dataset.csv")
 
 model = joblib.load(MODEL_PATH)

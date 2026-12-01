@@ -6,7 +6,6 @@ scripts = [
     "src/db/load_current.py",
     "src/db/snapshot_ep.py",
     "src/fetch_data.py",
-    "src/feature_engineering.py",
     "src/model.py",
     "src/predict_next_gw.py"]
 for script in scripts:

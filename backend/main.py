@@ -18,7 +18,7 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-MODEL_PATH = os.path.join(MODELS_DIR, 'rf_model.pkl')
+MODEL_PATH = os.path.join(MODELS_DIR, 'lgbm_model.pkl')
 DATASET_PATH = os.path.join(PROCESSED_DATA_DIR, "ml_dataset.csv")
 
 model = joblib.load(MODEL_PATH)
